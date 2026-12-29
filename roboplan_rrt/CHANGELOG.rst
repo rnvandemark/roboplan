@@ -2,6 +2,21 @@
 Changelog for package roboplan_rrt
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+0.9.0 (2026-12-14)
+------------------
+* Add `q_reference` to RRT, path shortcutting, SimpleIk, and TOPPRA (`#420 <https://github.com/open-planning/roboplan/issues/420>`_)
+* Add Scene::removeGroup (`#400 <https://github.com/open-planning/roboplan/issues/400>`_)
+* Do not copy in Scene::getJointInfo() and Scene::getJointGroupInfo() (`#395 <https://github.com/open-planning/roboplan/issues/395>`_)
+* Contributors: Andrew Hoelscher, Ortisa Poci, Laiba Zahid, Sebastian Castro
+
+0.8.0 (2026-10-31)
+------------------
+* Repo passthrough before 0.8.0 release (`#392 <https://github.com/open-planning/roboplan/issues/392>`_)
+* Enable constraint projection in path shortcutting (`#387 <https://github.com/open-planning/roboplan/issues/387>`_)
+* Switch to nanoflann for RRT K-D trees (`#376 <https://github.com/open-planning/roboplan/issues/376>`_)
+* Add support for multiple goals in RRT (`#361 <https://github.com/open-planning/roboplan/issues/361>`_)
+* Contributors: Andrew Hoelscher, Sebastian Castro
+
 0.7.0 (2026-09-19)
 ------------------
 * Pre-0.7.0 docs and consistency passthrough (`#324 <https://github.com/open-planning/roboplan/issues/324>`_)

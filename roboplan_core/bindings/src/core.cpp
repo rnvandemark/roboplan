@@ -1,12 +1,17 @@
+#include <limits>
+#include <optional>
+
 #include <nanobind/eigen/dense.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include <roboplan/core/constraints.hpp>
 #include <roboplan/core/path_utils.hpp>
 #include <roboplan/core/pose_utils.hpp>
 #include <roboplan/core/robot_body_filter.hpp>
@@ -108,6 +113,17 @@ void init_core_types(nanobind::module_& m) {
         return ss.str();
       });
 
+  nanobind::class_<NamedJointState>(
+      m, "NamedJointState",
+      "A specific joint state with a meaningful name, associated with a specific joint group.")
+      .def(nanobind::init<>())
+      .def_rw("state_name", &NamedJointState::state_name, "The name of this state.")
+      .def_rw("group_name", &NamedJointState::group_name,
+              "The name of the group this state is scoped by.")
+      .def_rw("positions", &NamedJointState::positions,
+              "The joint group positions in Pinocchio layout, ordered like the group's "
+              "q_indices, with continuous joints expanded to [cos, sin].");
+
   nanobind::class_<JointPath>(m, "JointPath", "Contains a path of joint configurations.")
       .def(nanobind::init<>())
       .def_rw("joint_names", &JointPath::joint_names, "The list of joint names.")
@@ -207,6 +223,15 @@ void init_core_scene(nanobind::module_& m) {
   nanobind::class_<Scene>(m, "Scene", "Primary scene representation for planning and control.")
       .def(nanobind::init<const std::string&, const PinocchioSceneDescription&>(), "name"_a,
            "description"_a)
+      .def(
+          "clone",
+          [](const Scene& self, const std::optional<std::string>& name) {
+            return std::shared_ptr<Scene>(self.clone(name));
+          },
+          "name"_a = nanobind::none(),
+          "Creates an independent copy of this scene, optionally with a new name. Collision "
+          "geometry shapes (meshes, octrees) are shared with the original; the RNG state is "
+          "copied.")
       .def("getName", &Scene::getName, "Gets the scene's name.")
       .def("getJointNames", &Scene::getJointNames,
            "Gets the scene's actuated joint names (non-mimic joints only).")
@@ -231,6 +256,11 @@ void init_core_scene(nanobind::module_& m) {
            "joint_names"_a, "q_reference"_a, "max_samples"_a = 1000)
       .def("hasCollisions", &Scene::hasCollisions,
            "Checks collisions at specified joint positions.", "q"_a, "debug"_a = false)
+      .def("getCollidingPairs", &Scene::getCollidingPairs,
+           "Finds every colliding body pair at specified joint positions, as (body1, body2) tuples "
+           "named as setCollisions() accepts them. The two names of a pair are in sorted order "
+           "and the list is sorted without duplicates.",
+           "q"_a)
       .def("isValidConfiguration", &Scene::isValidConfiguration,
            "Checks if the specified joint positions are valid with respect to joint limits.", "q"_a)
       .def("clampToValidConfiguration", &Scene::clampToValidConfiguration,
@@ -310,6 +340,21 @@ void init_core_scene(nanobind::module_& m) {
       .def("addGroup", unwrap_expected(&Scene::addGroup),
            "Adds a joint group from an explicit list of joints.", "name"_a, "joint_names"_a,
            "extra_link_names"_a = std::vector<std::string>{})
+      .def("removeGroup", unwrap_expected(&Scene::removeGroup), "Removes a joint group by name.",
+           "name"_a)
+      .def("addNamedJointState", unwrap_expected(&Scene::addNamedJointState),
+           "Adds a named joint state to a joint group.", "group_name"_a, "state_name"_a,
+           "positions"_a)
+      .def("removeNamedJointState", unwrap_expected(&Scene::removeNamedJointState),
+           "Removes a named joint state from a joint group.", "group_name"_a, "state_name"_a)
+      .def("getNamedJointState", unwrap_expected(&Scene::getNamedJointState),
+           "Returns a named joint state.", "group_name"_a, "state_name"_a)
+      .def("getNamedJointStateNames", &Scene::getNamedJointStateNames,
+           "Returns a map from group names to the names of their named joint states.")
+      .def("getNamedJointStatePositions", unwrap_expected(&Scene::getNamedJointStatePositions),
+           "Returns the full joint positions (model.nq) for a named joint state, with the joints "
+           "outside its group taken from q_reference, or the current positions if not given.",
+           "group_name"_a, "state_name"_a, "q_reference"_a = std::nullopt)
       .def("getCurrentJointPositions", &Scene::getCurrentJointPositions,
            "Get the current Pinocchio configuration vector (model.nq).")
       .def("getCurrentJointPositionsWithMimics", &Scene::getCurrentJointPositionsWithMimics,
@@ -332,35 +377,42 @@ void init_core_scene(nanobind::module_& m) {
            "Get the joint jerk limit vectors for a specified group.", "group_name"_a = "")
       .def("addBoxGeometry", unwrap_expected(&Scene::addBoxGeometry),
            "Adds a box geometry to the scene.", "name"_a, "parent_frame"_a, "box"_a, "tform"_a,
-           "color"_a)
+           "color"_a, "allowed_collision_bodies"_a = std::vector<std::string>{})
       .def("addSphereGeometry", unwrap_expected(&Scene::addSphereGeometry),
            "Adds a sphere geometry to the scene.", "name"_a, "parent_frame"_a, "sphere"_a,
-           "tform"_a, "color"_a)
+           "tform"_a, "color"_a, "allowed_collision_bodies"_a = std::vector<std::string>{})
       .def("addCylinderGeometry", unwrap_expected(&Scene::addCylinderGeometry),
            "Adds a cylinder geometry to the scene.", "name"_a, "parent_frame"_a, "cylinder"_a,
-           "tform"_a, "color"_a)
+           "tform"_a, "color"_a, "allowed_collision_bodies"_a = std::vector<std::string>{})
       .def("addMeshGeometry", unwrap_expected(&Scene::addMeshGeometry),
            "Adds a triangle mesh geometry to the scene.", "name"_a, "parent_frame"_a, "mesh"_a,
-           "tform"_a, "color"_a)
+           "tform"_a, "color"_a, "allowed_collision_bodies"_a = std::vector<std::string>{})
       .def("addOcTreeGeometry", unwrap_expected(&Scene::addOcTreeGeometry),
            "Adds an octree geometry to the scene.", "name"_a, "parent_frame"_a, "octree"_a,
-           "tform"_a, "color"_a)
+           "tform"_a, "color"_a, "allowed_collision_bodies"_a = std::vector<std::string>{})
       .def("updateGeometryPlacement", unwrap_expected(&Scene::updateGeometryPlacement),
-           "Updates the placement of an object geometry in the scene.", "name"_a, "parent_frame"_a,
-           "tform"_a)
+           "Updates the placement of an object geometry in the scene. Fails if the object is "
+           "attached.",
+           "name"_a, "parent_frame"_a, "tform"_a)
       .def("removeGeometry", unwrap_expected(&Scene::removeGeometry),
-           "Removes a geometry from the scene.", "name"_a)
+           "Removes a geometry from the scene. Fails if the object is attached.", "name"_a)
       .def("attachObject", unwrap_expected(&Scene::attachObject),
            "Attaches an object in the scene to a parent frame. Disables collisions between the "
            "object and all geometry objects attached to the parent frame, as well as the "
-           "object and all geometries or frames specified in allowed_collision_bodies.",
+           "object and all geometries or frames specified in allowed_collision_bodies. If tform "
+           "is not given, the object keeps its current world pose. Invalidates existing "
+           "SceneContexts.",
            "object_name"_a, "parent_frame"_a,
            "allowed_collision_bodies"_a = std::vector<std::string>{},
            "tform"_a = std::optional<Eigen::Matrix4d>())
       .def("detachObject", unwrap_expected(&Scene::detachObject),
-           "Detaches an object from its parent frame, returning it to the world.", "object_name"_a)
+           "Detaches an object from its parent frame, reparenting it to the universe frame at its "
+           "current world pose. Invalidates existing SceneContexts.",
+           "object_name"_a)
       .def("reparentAttachedObject", unwrap_expected(&Scene::reparentAttachedObject),
-           "Moves an attached object to a new parent frame, such as when handing it over.",
+           "Moves an attached object to a new parent frame, such as when handing it over. If "
+           "tform is not given, the object keeps its current world pose. Invalidates existing "
+           "SceneContexts.",
            "object_name"_a, "parent_frame"_a,
            "allowed_collision_bodies"_a = std::vector<std::string>{},
            "tform"_a = std::optional<Eigen::Matrix4d>())
@@ -414,6 +466,16 @@ void init_core_scene(nanobind::module_& m) {
            "Runs forward kinematics and refreshes every frame placement.", "q"_a)
       .def("computeJointJacobians", &SceneContext::computeJointJacobians,
            "Computes the joint Jacobians for every joint.", "q"_a)
+      .def(
+          "computeDistanceJacobian",
+          [](const SceneContext& self, std::size_t pair_index) -> Eigen::VectorXd {
+            Eigen::RowVectorXd jacobian(self.getModel().nv);
+            self.computeDistanceJacobian(pair_index, jacobian);
+            return jacobian.transpose();
+          },
+          "Computes the Jacobian of a collision pair's signed distance w.r.t. the joint "
+          "velocities.",
+          "pair_index"_a)
       .def("setRngSeed", &SceneContext::setRngSeed,
            "Sets the seed of this context's random number generator.", "seed"_a)
       .def("randomPositions", &SceneContext::randomPositions,
@@ -445,6 +507,99 @@ void init_core_scene(nanobind::module_& m) {
            "The Scene this context was built from.");
 }
 
+void init_core_constraints(nanobind::module_& m) {
+  nanobind::class_<Constraint>(
+      m, "Constraint", "Base class for kinematic constraints that planners enforce by projection.")
+      .def("dimension", &Constraint::dimension,
+           "The number of residual coordinates this constraint contributes.")
+      .def("getGroupName", &Constraint::getGroupName,
+           "The joint group whose degrees of freedom a projection is allowed to move.")
+      .def("computeError", &Constraint::computeError,
+           "Computes the constraint residual at a configuration, which is zero where the "
+           "constraint is satisfied and otherwise the signed overshoot past the nearest bound.",
+           "q"_a)
+      .def("satisfies", &Constraint::satisfies,
+           "Checks whether a configuration satisfies this constraint.", "q"_a);
+
+  nanobind::class_<PoseConstraint, Constraint>(
+      m, "PoseConstraint",
+      "Constrains the pose of a robot frame to a box of allowed task space displacements.")
+      .def(nanobind::init<const std::shared_ptr<Scene>, const std::string&, const std::string&,
+                          const TaskSpaceVector&, const TaskSpaceVector&, const Eigen::Matrix4d&,
+                          const std::string&, double, double>(),
+           "scene"_a, "group_name"_a, "frame_name"_a,
+           "lower_bounds"_a = TaskSpaceVector::Constant(-std::numeric_limits<double>::infinity()),
+           "upper_bounds"_a = TaskSpaceVector::Constant(std::numeric_limits<double>::infinity()),
+           "tform"_a = Eigen::Matrix4d::Identity(), "reference_frame"_a = "",
+           "position_tolerance"_a = 1.0e-3, "orientation_tolerance"_a = 5.0e-3)
+      .def("computeDisplacement", &PoseConstraint::computeDisplacement,
+           "Computes the constrained frame's [x, y, z, roll, pitch, yaw] displacement from the "
+           "region frame.",
+           "q"_a)
+      .def_prop_ro("frame_name", &PoseConstraint::getFrameName,
+                   "The name of the constrained frame.")
+      .def_prop_ro("reference_frame", &PoseConstraint::getReferenceFrame,
+                   "The name of the frame the region transform is expressed in.")
+      .def_prop_ro("tform", &PoseConstraint::getTransform,
+                   "The pose of the region frame relative to the reference frame.")
+      .def_prop_ro("lower_bounds", &PoseConstraint::getLowerBounds,
+                   "The lower bounds on the frame's task space displacement.")
+      .def_prop_ro("upper_bounds", &PoseConstraint::getUpperBounds,
+                   "The upper bounds on the frame's task space displacement.")
+      .def_prop_ro("position_tolerance", &PoseConstraint::getPositionTolerance,
+                   "The position residual norm, in meters, below which the constraint is "
+                   "satisfied.")
+      .def_prop_ro("orientation_tolerance", &PoseConstraint::getOrientationTolerance,
+                   "The orientation residual norm, in radians, below which the constraint is "
+                   "satisfied.");
+
+  nanobind::class_<ConstraintProjectorOptions>(m, "ConstraintProjectorOptions",
+                                               "Options struct for constraint projection.")
+      .def(nanobind::init<double, size_t, double, double, double>(), "path_step_size"_a = 0.1,
+           "max_iters"_a = 50, "correction_step_size"_a = 1.0, "damping"_a = 1.0e-6,
+           "convergence_ratio"_a = 0.1)
+      .def_rw("path_step_size", &ConstraintProjectorOptions::path_step_size,
+              "The configuration-space step size taken between projections.")
+      .def_rw("max_iters", &ConstraintProjectorOptions::max_iters,
+              "The maximum number of projection iterations before giving up.")
+      .def_rw("correction_step_size", &ConstraintProjectorOptions::correction_step_size,
+              "The fraction of each computed correction to apply per projection iteration.")
+      .def_rw("damping", &ConstraintProjectorOptions::damping,
+              "Damping value for the Jacobian pseudoinverse.")
+      .def_rw("convergence_ratio", &ConstraintProjectorOptions::convergence_ratio,
+              "The fraction of each constraint's tolerance the projection converges to, leaving "
+              "headroom for the interpolation between projected configurations. Must be in "
+              "(0, 1].");
+
+  nanobind::class_<ConstraintProjector>(
+      m, "ConstraintProjector",
+      "Projects joint configurations onto the intersection of a set of constraints.")
+      .def(nanobind::init<const std::shared_ptr<Scene>, const std::string&,
+                          const std::vector<std::shared_ptr<Constraint>>&,
+                          const ConstraintProjectorOptions&>(),
+           "scene"_a, "group_name"_a, "constraints"_a, "options"_a = ConstraintProjectorOptions())
+      .def("satisfies", &ConstraintProjector::satisfies,
+           "Checks whether a configuration satisfies every constraint.", "q"_a)
+      .def(
+          "project",
+          [](ConstraintProjector& self,
+             const Eigen::VectorXd& q) -> std::optional<Eigen::VectorXd> {
+            Eigen::VectorXd q_projected = q;
+            if (!self.project(q_projected)) {
+              return std::nullopt;
+            }
+            return q_projected;
+          },
+          "Projects a configuration onto the constraints, returning None if the projection did "
+          "not converge.",
+          "q"_a)
+      .def("satisfiesAlongPath", &ConstraintProjector::satisfiesAlongPath,
+           "Checks whether a straight-line configuration-space path stays inside the constraints.",
+           "q_start"_a, "q_end"_a, "max_step_size"_a, "check_endpoints"_a = true)
+      .def("empty", &ConstraintProjector::empty,
+           "Whether the projector holds no constraints, and is therefore a no-op.");
+}
+
 void init_core_path_utils(nanobind::module_& m) {
   m.def("computeFramePath",
         nanobind::overload_cast<const Scene&, const Eigen::VectorXd&, const Eigen::VectorXd&,
@@ -469,10 +624,12 @@ void init_core_path_utils(nanobind::module_& m) {
 
   nanobind::class_<PathShortcuttingOptions>(m, "PathShortcuttingOptions",
                                             "Options struct for path shortcutting.")
-      .def(nanobind::init<const std::string&, double, unsigned int, int, unsigned int,
-                          unsigned int>(),
+      .def(nanobind::init<const std::string&, double, unsigned int, int, unsigned int, unsigned int,
+                          const ConstraintProjectorOptions&, double>(),
            "group_name"_a = "", "max_step_size"_a = 0.05, "max_iters"_a = 100, "seed"_a = 0,
-           "max_convergence_iters"_a = 20, "redundant_removal_iters"_a = 20)
+           "max_convergence_iters"_a = 20, "redundant_removal_iters"_a = 20,
+           "constraint_projection"_a = ConstraintProjectorOptions(),
+           "constrained_min_detour_ratio"_a = 1.1)
       .def_rw("group_name", &PathShortcuttingOptions::group_name,
               "The joint group name to be used for path shortcutting.")
       .def_rw("max_step_size", &PathShortcuttingOptions::max_step_size,
@@ -488,23 +645,31 @@ void init_core_path_utils(nanobind::module_& m) {
       .def_rw(
           "redundant_removal_iters", &PathShortcuttingOptions::redundant_removal_iters,
           "Cadence (in iterations) at which to interleave the redundant-vertex removal pass that "
-          "cleans up the micro-segments introduced by shortcutting. Must be greater than 0.");
+          "cleans up the micro-segments introduced by shortcutting. Must be greater than 0.")
+      .def_rw("constraint_projection", &PathShortcuttingOptions::constraint_projection,
+              "Options for the projection used when shortcutting with constraints.")
+      .def_rw("constrained_min_detour_ratio",
+              &PathShortcuttingOptions::constrained_min_detour_ratio,
+              "With constraints, the ratio of a section's length to the straight distance between "
+              "its ends below which no projected shortcut is attempted.");
 
   nanobind::class_<PathShortcutter>(
       m, "PathShortcutter", "Shortcuts joint paths with random sampling and checking connections.")
       .def(nanobind::init<const std::shared_ptr<Scene>, const PathShortcuttingOptions&>(),
            "scene"_a, "options"_a)
-      .def("shortcut", &PathShortcutter::shortcut,
+      .def("shortcut", unwrap_expected(&PathShortcutter::shortcut),
            nanobind::call_guard<nanobind::gil_scoped_release>(),
-           "Attempts to shortcut a specified path.", "path"_a)
+           "Attempts to shortcut a specified path, optionally keeping it on a set of constraints. "
+           "The joints outside the group stay at q_reference, or at the scene's current positions "
+           "if it is None.",
+           "path"_a, "constraints"_a = std::vector<std::shared_ptr<Constraint>>{},
+           "q_reference"_a = nanobind::none())
       .def("getPathLengths", unwrap_expected(&PathShortcutter::getPathLengths),
            "Computes configuration distances from the start to each pose in a path.", "path"_a)
-      .def("getNormalizedPathScaling", unwrap_expected(&PathShortcutter::getNormalizedPathScaling),
-           "Computes length-normalized scaling values along a JointPath.", "path"_a)
-      .def("getConfigurationfromNormalizedPathScaling",
-           &PathShortcutter::getConfigurationFromNormalizedPathScaling,
-           "Gets joint configurations from a path with normalized joint scalings.", "path"_a,
-           "path_scalings"_a, "value"_a);
+      .def("getConfigurationAtPathLength", &PathShortcutter::getConfigurationAtPathLength,
+           "Gets the full joint configuration at a given length along a path. The joints outside "
+           "the group are at the scene's current positions.",
+           "path"_a, "path_lengths"_a, "length"_a);
 }
 
 void init_core_pose_utils(nanobind::module_& m) {

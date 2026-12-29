@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 #include <numbers>
 #include <stdexcept>
 
@@ -20,6 +21,46 @@ namespace {
 /// the SE(2) screw motion that the planner used for collision checking.
 /// TODO: Make this configurable if needed.
 constexpr double kPlanarResampleStep = 0.5;
+
+/// @brief Presents a path's planar joint derivatives in each joint's body frame.
+/// @details TOPP-RA limits and reports the derivatives of the path coordinates, which for a planar
+/// joint are world-frame (x, y, theta) rates, but Pinocchio and the scene's limits express planar
+/// velocities in the joint's body frame. With p = (x, y) and R the heading's rotation, the body
+/// velocity is R^T p_s sd and its derivative R^T p_s sdd + R^T (p_ss - theta_s S p_s) sd^2, where S
+/// is a quarter turn. Both stay linear in TOPP-RA's path variables, so wrapping the path is enough.
+class PlanarBodyFramePath : public toppra::GeometricPath {
+public:
+  /// @brief Constructor.
+  /// @param path The path in collapsed joint coordinates.
+  /// @param planar_q_indices The index of each planar joint's x coordinate in the path.
+  PlanarBodyFramePath(toppra::GeometricPathPtr path, const std::vector<size_t>& planar_q_indices)
+      : toppra::GeometricPath(path->configSize(), path->dof()), path_{std::move(path)},
+        planar_q_indices_{planar_q_indices} {}
+
+  /// @brief Evaluates the path, with first and second derivatives in planar joints' body frames.
+  toppra::Vector eval_single(toppra::value_type s, int order = 0) const override {
+    toppra::Vector value = path_->eval_single(s, order);
+    if (order == 0) {
+      return value;
+    }
+    const toppra::Vector q = path_->eval_single(s, 0);
+    const toppra::Vector q_s = order == 1 ? value : path_->eval_single(s, 1);
+    for (const auto idx : planar_q_indices_) {
+      Eigen::Vector2d p = value.segment<2>(idx);
+      if (order == 2) {
+        p -= q_s(idx + 2) * Eigen::Vector2d(-q_s(idx + 1), q_s(idx));
+      }
+      value.segment<2>(idx) = Eigen::Rotation2Dd(q(idx + 2)).inverse() * p;
+    }
+    return value;
+  }
+
+  toppra::Bound pathInterval() const override { return path_->pathInterval(); }
+
+private:
+  toppra::GeometricPathPtr path_;
+  std::vector<size_t> planar_q_indices_;
+};
 }  // namespace
 
 namespace roboplan {
@@ -35,6 +76,10 @@ PathParameterizerTOPPRA::PathParameterizerTOPPRA(const std::shared_ptr<Scene> sc
   }
   vel_lower_limits_ = maybe_joint_velocity_limits->first;
   vel_upper_limits_ = maybe_joint_velocity_limits->second;
+  if ((vel_upper_limits_.array() <= 0.0).any()) {
+    throw std::runtime_error("All joint velocity limits in group '" + group_name_ +
+                             "' must be positive.");
+  }
 
   const auto maybe_joint_acceleration_limits = scene_->getAccelerationLimitVectors(group_name_);
   if (!maybe_joint_acceleration_limits) {
@@ -43,6 +88,10 @@ PathParameterizerTOPPRA::PathParameterizerTOPPRA(const std::shared_ptr<Scene> sc
   }
   acc_lower_limits_ = maybe_joint_acceleration_limits->first;
   acc_upper_limits_ = maybe_joint_acceleration_limits->second;
+  if ((acc_upper_limits_.array() <= 0.0).any()) {
+    throw std::runtime_error("All joint acceleration limits in group '" + group_name_ +
+                             "' must be positive.");
+  }
 
   // Get the continuous joint position indices for unwrapping positions.
   const auto maybe_joint_group_info = scene_->getJointGroupInfo(group_name_);
@@ -65,8 +114,8 @@ PathParameterizerTOPPRA::PathParameterizerTOPPRA(const std::shared_ptr<Scene> sc
       q_idx += 1;  // increment by collapsed indices
     } else if (maybe_joint_info->type == JointType::PLANAR) {
       continuous_q_indices_.push_back(q_idx + 2);
+      planar_q_indices_.push_back(q_idx);
       q_idx += 3;  // increment by collapsed indices
-      has_planar_joints_ = true;
     } else {
       q_idx += maybe_joint_info->num_position_dofs;
     }
@@ -74,19 +123,21 @@ PathParameterizerTOPPRA::PathParameterizerTOPPRA(const std::shared_ptr<Scene> sc
 }
 
 tl::expected<toppra::Vectors, std::string>
-PathParameterizerTOPPRA::getPathPositionVectors(const JointPath& path) {
+PathParameterizerTOPPRA::getPathPositionVectors(const JointPath& path,
+                                                const Eigen::VectorXd& q_base) {
   // If the joint group contains any planar joints, densely resample each edge using the scene's
   // SE(2)-aware interpolation. Otherwise the cubic spline would treat (x, y, theta) as independent
   // Euclidean scalars and produce a straight-line motion in (x, y), which diverges from the
   // SE(2) screw motion that the planner used for collision checking.
   std::vector<Eigen::VectorXd> resampled_positions;
-  if (has_planar_joints_) {
+  if (!planar_q_indices_.empty()) {
     resampled_positions.reserve(path.positions.size());
     resampled_positions.push_back(path.positions.front());
     for (size_t idx = 1; idx < path.positions.size(); ++idx) {
       const auto q_start_full =
-          scene_->toFullJointPositions(group_name_, path.positions.at(idx - 1));
-      const auto q_end_full = scene_->toFullJointPositions(group_name_, path.positions.at(idx));
+          scene_->toFullJointPositions(group_name_, path.positions.at(idx - 1), q_base);
+      const auto q_end_full =
+          scene_->toFullJointPositions(group_name_, path.positions.at(idx), q_base);
       const auto distance = scene_->configurationDistance(q_start_full, q_end_full);
       const auto num_steps =
           std::max<size_t>(1, static_cast<size_t>(std::ceil(distance / kPlanarResampleStep)));
@@ -98,7 +149,7 @@ PathParameterizerTOPPRA::getPathPositionVectors(const JointPath& path) {
       resampled_positions.push_back(path.positions.at(idx));
     }
   }
-  const auto& positions = has_planar_joints_ ? resampled_positions : path.positions;
+  const auto& positions = planar_q_indices_.empty() ? path.positions : resampled_positions;
 
   toppra::Vectors path_pos_vecs;
   path_pos_vecs.reserve(positions.size());
@@ -166,7 +217,13 @@ PathParameterizerTOPPRA::generateCubicHermiteSpline(const toppra::Vectors& path_
 }
 
 tl::expected<JointTrajectory, std::string>
-PathParameterizerTOPPRA::generate(const JointPath& path, const TOPPRAOptions& options) {
+PathParameterizerTOPPRA::generate(const JointPath& path, const TOPPRAOptions& options,
+                                  const std::optional<Eigen::VectorXd>& q_reference) {
+  if (q_reference) {
+    if (const auto valid = scene_->validateReferencePositions(*q_reference); !valid) {
+      return tl::make_unexpected("Bad reference configuration: " + valid.error());
+    }
+  }
   if (path.positions.size() < 2) {
     return tl::make_unexpected("Path must have at least 2 points.");
   }
@@ -193,10 +250,16 @@ PathParameterizerTOPPRA::generate(const JointPath& path, const TOPPRAOptions& op
   acc_constraint = std::make_shared<toppra::constraint::LinearJointAcceleration>(
       acc_lower_limits_ * options.acceleration_scale,
       acc_upper_limits_ * options.acceleration_scale);
-  acc_constraint->discretizationType(toppra::DiscretizationType::Interpolation);
   toppra::LinearConstraintPtrs constraints = {vel_constraint, acc_constraint};
 
-  auto maybe_path_pos_vecs = getPathPositionVectors(path);
+  // Snapshot the scene into a private context. The joints outside the group stay at q_reference,
+  // if given, else at the scene's current positions.
+  SceneContext scene_context(*scene_);
+  if (q_reference) {
+    scene_context.setJointPositions(*q_reference);
+  }
+
+  auto maybe_path_pos_vecs = getPathPositionVectors(path, scene_context.getJointPositions());
   if (!maybe_path_pos_vecs) {
     return tl::make_unexpected("Failed to extract position vectors from path: " +
                                maybe_path_pos_vecs.error());
@@ -226,9 +289,14 @@ PathParameterizerTOPPRA::generate(const JointPath& path, const TOPPRAOptions& op
     break;
   }
 
-  // Snapshot the scene geometry into a private collision context for the collision-check loop
-  // below, so it uses its own scratch rather than the Scene's shared collision data.
-  const SceneContext scene_context(*scene_);
+  // Inserting waypoints cannot fix colliding endpoints, so skip straight to the fallback.
+  if (max_collision_iterations > 0) {
+    const auto q_start = scene_context.toFullJointPositions(group_name_, path.positions.front());
+    const auto q_end = scene_context.toFullJointPositions(group_name_, path.positions.back());
+    if (scene_context.hasCollisions(q_start) || scene_context.hasCollisions(q_end)) {
+      max_collision_iterations = 0;
+    }
+  }
 
   toppra::GeometricPathPtr geom_path;
   bool found_collision_free_path = false;
@@ -261,7 +329,7 @@ PathParameterizerTOPPRA::generate(const JointPath& path, const TOPPRAOptions& op
         return tl::make_unexpected("Failed to collision check geometric path: " +
                                    maybe_q_expanded.error());
       }
-      const auto q_full = scene_->toFullJointPositions(group_name_, maybe_q_expanded.value());
+      const auto q_full = scene_context.toFullJointPositions(group_name_, maybe_q_expanded.value());
 
       // If a collision is found, add a waypoint in the middle of the current and next point.
       // Don't add points in the final iteration, as it is not needed.
@@ -287,28 +355,45 @@ PathParameterizerTOPPRA::generate(const JointPath& path, const TOPPRAOptions& op
   // Hermite mode or if we didn't find a collision-free path with the other modes. Clear the blend
   // path flag so the gridpoint seeding below does not reuse a colliding linear blend path.
   if (!found_collision_free_path) {
-    geom_path = generateCubicHermiteSpline(getPathPositionVectors(path).value());
+    geom_path = generateCubicHermiteSpline(
+        getPathPositionVectors(path, scene_context.getJointPositions()).value());
     using_blend_path = false;
   }
 
-  // Solve TOPP-RA problem.
+  // The algorithm's default uniform grid misses the curvature peaks at the LinearBlend path's
+  // line<->arc junctions and the spline knots, letting the acceleration constraint be violated
+  // between gridpoints. Seed a curvature-adaptive grid that lands on every segment boundary, so
+  // the acceleration at each one is enforced. The splines put a knot at every integer parameter.
+  toppra::Vector initial_gridpoints;
+  if (using_blend_path) {
+    initial_gridpoints = std::static_pointer_cast<LinearBlendPath>(geom_path)->segmentBoundaries();
+  } else {
+    const auto num_knots = static_cast<Eigen::Index>(std::round(geom_path->pathInterval()[1])) + 1;
+    initial_gridpoints = toppra::Vector::LinSpaced(num_knots, 0.0, num_knots - 1.0);
+  }
+  const auto gridpoints = geom_path->proposeGridpoints(
+      /* max_segment_error */ 1.0e-5, /* max_iteration */ 100, /* max_segment_length */ 0.02,
+      /* min_num_points */ 100, initial_gridpoints);
+
+  // Solve TOPP-RA problem, limiting and reporting planar joints in their body frames.
+  if (!planar_q_indices_.empty()) {
+    geom_path = std::make_shared<PlanarBodyFramePath>(geom_path, planar_q_indices_);
+  }
+  acc_constraint->discretizationType(toppra::DiscretizationType::Interpolation);
   toppra::PathParametrizationAlgorithmPtr algo =
       std::make_shared<toppra::algorithm::TOPPRA>(constraints, geom_path);
+  algo->setGridpoints(gridpoints);
+  auto rc = algo->computePathParametrization();
 
-  // The LinearBlend path has discontinuous curvature at the line<->arc junctions. The
-  // algorithm's default uniform grid would miss those junctions and under-sample the arcs,
-  // letting the acceleration constraint be violated between gridpoints. Seed a
-  // curvature-adaptive grid that lands on every segment boundary so the centripetal
-  // acceleration at each blend is enforced.
-  if (using_blend_path) {
-    const auto blend_path = std::static_pointer_cast<LinearBlendPath>(geom_path);
-    const auto gridpoints = blend_path->proposeGridpoints(
-        /* max_segment_error */ 1.0e-5, /* max_iteration */ 100, /* max_segment_length */ 0.02,
-        /* min_num_points */ 100, /* initial_gridpoints */ blend_path->segmentBoundaries());
+  // Interpolation can fail the forward pass numerically where the profile rides the acceleration
+  // limit along a blend arc. Collocation avoids that but enforces the limit more loosely, so it is
+  // only a fallback.
+  if (rc != toppra::ReturnCode::OK && using_blend_path) {
+    acc_constraint->discretizationType(toppra::DiscretizationType::Collocation);
+    algo = std::make_shared<toppra::algorithm::TOPPRA>(constraints, geom_path);
     algo->setGridpoints(gridpoints);
+    rc = algo->computePathParametrization();
   }
-
-  const auto rc = algo->computePathParametrization();
   if (rc != toppra::ReturnCode::OK) {
     return tl::make_unexpected("TOPPRA failed with return code " +
                                std::to_string(static_cast<int>(rc)));

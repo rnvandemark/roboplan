@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,18 +75,27 @@ public:
   PathParameterizerTOPPRA(const std::shared_ptr<Scene> scene, const std::string& group_name = "");
 
   /// @brief Time-parameterizes a joint-space path using TOPP-RA.
+  /// @details Planar joint velocities and accelerations are limited and reported in the joint's
+  /// body frame.
   /// @param path The path to time parameterize.
   /// @param options Options controlling the time parameterization. Refer to TOPPRAOptions.
+  /// @param q_reference The full joint positions of the joints outside the group, used to
+  /// collision check the fitted path (all modes but Hermite). If nullopt, the current joint
+  /// positions are used.
   /// @return The trajectory if successful, else a string describing the error.
-  tl::expected<JointTrajectory, std::string> generate(const JointPath& path,
-                                                      const TOPPRAOptions& options = {});
+  tl::expected<JointTrajectory, std::string>
+  generate(const JointPath& path, const TOPPRAOptions& options = {},
+           const std::optional<Eigen::VectorXd>& q_reference = std::nullopt);
 
 private:
   /// @brief Helper function to convert the raw joint path to TOPP-RA compatible position vectors.
   /// @param path The joint path to convert.
+  /// @param q_base The full joint positions supplying the joints outside the group, used to
+  /// interpolate planar joints.
   /// @return The TOPP-RA compatible vectors of collapsed joint paths if successful, else a string
   /// describing the error.
-  tl::expected<toppra::Vectors, std::string> getPathPositionVectors(const JointPath& path);
+  tl::expected<toppra::Vectors, std::string> getPathPositionVectors(const JointPath& path,
+                                                                    const Eigen::VectorXd& q_base);
 
   /// @brief Helper function to extract a natural cubic spline from a joint path.
   /// @details This defines zero velocity and acceleration at the endpoints only, meaning that
@@ -132,11 +142,11 @@ private:
   /// @details This is used to figure out which joints need to be wrapped.
   std::vector<size_t> continuous_q_indices_;
 
-  /// @brief Whether the joint group contains any planar joints.
-  /// @details When true, edges between path waypoints are densely resampled using the scene's
+  /// @brief The collapsed position index of each planar joint's x coordinate.
+  /// @details If any, edges between path waypoints are densely resampled using the scene's
   /// SE(2)-aware interpolation so the spline knots track the actual Lie-group motion of the
-  /// planar joint(s).
-  bool has_planar_joints_{false};
+  /// planar joint(s), and their velocities are limited and reported in their body frames.
+  std::vector<size_t> planar_q_indices_;
 };
 
 }  // namespace roboplan

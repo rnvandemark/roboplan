@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(roboplan_rrt VERSION 0.7.0)
+project(roboplan_rrt VERSION 0.9.0)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT
                                              STREQUAL "MSVC")
@@ -52,7 +52,7 @@ if(NOT TARGET nanoflann::nanoflann)
 endif()
 
 # Add libraries
-add_library(roboplan_rrt SHARED src/constraints.cpp src/kd_tree.cpp src/rrt.cpp)
+add_library(roboplan_rrt SHARED src/kd_tree.cpp src/rrt.cpp)
 target_include_directories(
   roboplan_rrt PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                       $<INSTALL_INTERFACE:include>)

@@ -34,7 +34,8 @@ from roboplan.optimal_ik import (
 def main(
     model: str = "ur5",
     task_gain: float = 1.0,
-    lm_damping: float = 0.01,
+    lm_damping: float = 1.0,
+    singularity_threshold: float = 0.1,
     regularization: float = 1e-3,
     control_freq: float = 400.0,
     barrier_gain: float = 10.0,
@@ -56,13 +57,15 @@ def main(
         model: The name of the model to use.
         task_gain: Task gain (alpha) for the IK solver (0-1).
         lm_damping: Levenberg-Marquardt damping for regularization.
+        singularity_threshold: Damps near-singular directions of the frame task (0 disables).
+            Higher values stop the arm more smoothly there but can add lag in some directions.
         regularization: Tikhonov regularization weight for the QP Hessian. Higher values
             improve numerical stability but may reduce task tracking accuracy.
         control_freq: Control loop frequency in Hz.
         barrier_gain: Barrier gain (gamma) for the CBF constraint. Typically 5-20; higher
             values give a stronger barrier response.
         barrier_size: Size of the cubic barrier box around the EE start position (meters).
-        safety_margin: Distance from the boundary where the barrier activates (meters).
+        safety_margin: Distance the barrier box is shrunk inward by (meters).
             Typically 0.02-0.1.
         position_saturation: Per-step cap on the position error norm (meters).
         orientation_saturation: Per-step cap on the orientation error norm (radians).
@@ -168,7 +171,7 @@ def main(
     # Regularize toward the starting pose with a second-priority ConfigurationTask, i.e., in the
     # nullspace of the first task.
     joint_weights = np.full(num_variables, 0.05)
-    config_options = ConfigurationTaskOptions(task_gain=1.0, lm_damping=0.0, priority=2)
+    config_options = ConfigurationTaskOptions(task_gain=0.1, lm_damping=0.0, priority=2)
     config_task = ConfigurationTask(
         oink, q_canonical[oink.q_indices], joint_weights, config_options
     )
@@ -182,6 +185,7 @@ def main(
         lm_damping=lm_damping,
         position_saturation=position_saturation,
         orientation_saturation=orientation_saturation,
+        singularity_threshold=singularity_threshold,
     )
 
     # One FrameTask and interactive marker per end effector.
@@ -311,9 +315,6 @@ def main(
             elapsed = time.time() - loop_start
             time.sleep(max(0, dt - elapsed))
 
-    control_thread = threading.Thread(target=control_loop, daemon=True)
-    control_thread.start()
-
     reset_button = viz.viewer.gui.add_button("Reset Marker")
 
     @reset_button.on_click
@@ -382,7 +383,7 @@ def main(
             p_max,
             dt,
             gain=barrier_gain,
-            safe_displacement_gain=1.0,
+            safe_displacement_gain=0.01,
             safety_margin=safety_margin,
         )
         barriers.append(position_barrier)
@@ -407,6 +408,9 @@ def main(
 
     viz.display(q_full)
     reset_position(None)
+
+    control_thread = threading.Thread(target=control_loop, daemon=True)
+    control_thread.start()
 
     # Sleep forever, control loop runs in background thread
     try:

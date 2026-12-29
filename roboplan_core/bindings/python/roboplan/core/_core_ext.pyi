@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import enum
 import os
 from typing import Annotated, overload
@@ -238,6 +238,36 @@ class JointGroupInfo:
 
     def __repr__(self) -> str: ...
 
+class NamedJointState:
+    """
+    A specific joint state with a meaningful name, associated with a specific joint group.
+    """
+
+    def __init__(self) -> None: ...
+
+    @property
+    def state_name(self) -> str:
+        """The name of this state."""
+
+    @state_name.setter
+    def state_name(self, arg: str, /) -> None: ...
+
+    @property
+    def group_name(self) -> str:
+        """The name of the group this state is scoped by."""
+
+    @group_name.setter
+    def group_name(self, arg: str, /) -> None: ...
+
+    @property
+    def positions(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        The joint group positions in Pinocchio layout, ordered like the group's q_indices, with continuous joints expanded to [cos, sin].
+        """
+
+    @positions.setter
+    def positions(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], /) -> None: ...
+
 class JointPath:
     """Contains a path of joint configurations."""
 
@@ -431,6 +461,11 @@ class Scene:
 
     def __init__(self, name: str, description: PinocchioSceneDescription) -> None: ...
 
+    def clone(self, name: str | None = None) -> Scene:
+        """
+        Creates an independent copy of this scene, optionally with a new name. Collision geometry shapes (meshes, octrees) are shared with the original; the RNG state is copied.
+        """
+
     def getName(self) -> str:
         """Gets the scene's name."""
 
@@ -464,6 +499,11 @@ class Scene:
 
     def hasCollisions(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], debug: bool = False) -> bool:
         """Checks collisions at specified joint positions."""
+
+    def getCollidingPairs(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> list[tuple[str, str]]:
+        """
+        Finds every colliding body pair at specified joint positions, as (body1, body2) tuples named as setCollisions() accepts them. The two names of a pair are in sorted order and the list is sorted without duplicates.
+        """
 
     def isValidConfiguration(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> bool:
         """
@@ -524,6 +564,28 @@ class Scene:
     def addGroup(self, name: str, joint_names: Sequence[str], extra_link_names: Sequence[str] = []) -> None:
         """Adds a joint group from an explicit list of joints."""
 
+    def removeGroup(self, name: str) -> None:
+        """Removes a joint group by name."""
+
+    def addNamedJointState(self, group_name: str, state_name: str, positions: Mapping[str, Sequence[float]]) -> None:
+        """Adds a named joint state to a joint group."""
+
+    def removeNamedJointState(self, group_name: str, state_name: str) -> None:
+        """Removes a named joint state from a joint group."""
+
+    def getNamedJointState(self, group_name: str, state_name: str) -> NamedJointState:
+        """Returns a named joint state."""
+
+    def getNamedJointStateNames(self) -> dict[str, list[str]]:
+        """
+        Returns a map from group names to the names of their named joint states.
+        """
+
+    def getNamedJointStatePositions(self, group_name: str, state_name: str, q_reference: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | None = None) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Returns the full joint positions (model.nq) for a named joint state, with the joints outside its group taken from q_reference, or the current positions if not given.
+        """
+
     def getCurrentJointPositions(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """Get the current Pinocchio configuration vector (model.nq)."""
 
@@ -553,38 +615,42 @@ class Scene:
     def getJerkLimitVectors(self, group_name: str = '') -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]]:
         """Get the joint jerk limit vectors for a specified group."""
 
-    def addBoxGeometry(self, name: str, parent_frame: str, box: Box, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]) -> None:
+    def addBoxGeometry(self, name: str, parent_frame: str, box: Box, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')], allowed_collision_bodies: Sequence[str] = []) -> None:
         """Adds a box geometry to the scene."""
 
-    def addSphereGeometry(self, name: str, parent_frame: str, sphere: Sphere, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]) -> None:
+    def addSphereGeometry(self, name: str, parent_frame: str, sphere: Sphere, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')], allowed_collision_bodies: Sequence[str] = []) -> None:
         """Adds a sphere geometry to the scene."""
 
-    def addCylinderGeometry(self, name: str, parent_frame: str, cylinder: Cylinder, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]) -> None:
+    def addCylinderGeometry(self, name: str, parent_frame: str, cylinder: Cylinder, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')], allowed_collision_bodies: Sequence[str] = []) -> None:
         """Adds a cylinder geometry to the scene."""
 
-    def addMeshGeometry(self, name: str, parent_frame: str, mesh: Mesh, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]) -> None:
+    def addMeshGeometry(self, name: str, parent_frame: str, mesh: Mesh, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')], allowed_collision_bodies: Sequence[str] = []) -> None:
         """Adds a triangle mesh geometry to the scene."""
 
-    def addOcTreeGeometry(self, name: str, parent_frame: str, octree: OcTree, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]) -> None:
+    def addOcTreeGeometry(self, name: str, parent_frame: str, octree: OcTree, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], color: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')], allowed_collision_bodies: Sequence[str] = []) -> None:
         """Adds an octree geometry to the scene."""
 
     def updateGeometryPlacement(self, name: str, parent_frame: str, tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')]) -> None:
-        """Updates the placement of an object geometry in the scene."""
+        """
+        Updates the placement of an object geometry in the scene. Fails if the object is attached.
+        """
 
     def removeGeometry(self, name: str) -> None:
-        """Removes a geometry from the scene."""
+        """Removes a geometry from the scene. Fails if the object is attached."""
 
     def attachObject(self, object_name: str, parent_frame: str, allowed_collision_bodies: Sequence[str] = [], tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')] | None = None) -> None:
         """
-        Attaches an object in the scene to a parent frame. Disables collisions between the object and all geometry objects attached to the parent frame, as well as the object and all geometries or frames specified in allowed_collision_bodies.
+        Attaches an object in the scene to a parent frame. Disables collisions between the object and all geometry objects attached to the parent frame, as well as the object and all geometries or frames specified in allowed_collision_bodies. If tform is not given, the object keeps its current world pose. Invalidates existing SceneContexts.
         """
 
     def detachObject(self, object_name: str) -> None:
-        """Detaches an object from its parent frame, returning it to the world."""
+        """
+        Detaches an object from its parent frame, reparenting it to the universe frame at its current world pose. Invalidates existing SceneContexts.
+        """
 
     def reparentAttachedObject(self, object_name: str, parent_frame: str, allowed_collision_bodies: Sequence[str] = [], tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')] | None = None) -> None:
         """
-        Moves an attached object to a new parent frame, such as when handing it over.
+        Moves an attached object to a new parent frame, such as when handing it over. If tform is not given, the object keeps its current world pose. Invalidates existing SceneContexts.
         """
 
     def isObjectAttached(self, object_name: str) -> bool:
@@ -644,6 +710,11 @@ class SceneContext:
     def computeJointJacobians(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> None:
         """Computes the joint Jacobians for every joint."""
 
+    def computeDistanceJacobian(self, pair_index: int) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Computes the Jacobian of a collision pair's signed distance w.r.t. the joint velocities.
+        """
+
     def setRngSeed(self, seed: int) -> None:
         """Sets the seed of this context's random number generator."""
 
@@ -681,6 +752,138 @@ class SceneContext:
     def getScene(self) -> Scene:
         """The Scene this context was built from."""
 
+class Constraint:
+    """
+    Base class for kinematic constraints that planners enforce by projection.
+    """
+
+    def dimension(self) -> int:
+        """The number of residual coordinates this constraint contributes."""
+
+    def getGroupName(self) -> str:
+        """
+        The joint group whose degrees of freedom a projection is allowed to move.
+        """
+
+    def computeError(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Computes the constraint residual at a configuration, which is zero where the constraint is satisfied and otherwise the signed overshoot past the nearest bound.
+        """
+
+    def satisfies(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> bool:
+        """Checks whether a configuration satisfies this constraint."""
+
+class PoseConstraint(Constraint):
+    """
+    Constrains the pose of a robot frame to a box of allowed task space displacements.
+    """
+
+    def __init__(self, scene: Scene, group_name: str, frame_name: str, lower_bounds: Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')] = ..., upper_bounds: Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')] = ..., tform: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')] = ..., reference_frame: str = '', position_tolerance: float = 0.001, orientation_tolerance: float = 0.005) -> None: ...
+
+    def computeDisplacement(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')]:
+        """
+        Computes the constrained frame's [x, y, z, roll, pitch, yaw] displacement from the region frame.
+        """
+
+    @property
+    def frame_name(self) -> str:
+        """The name of the constrained frame."""
+
+    @property
+    def reference_frame(self) -> str:
+        """The name of the frame the region transform is expressed in."""
+
+    @property
+    def tform(self) -> Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')]:
+        """The pose of the region frame relative to the reference frame."""
+
+    @property
+    def lower_bounds(self) -> Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')]:
+        """The lower bounds on the frame's task space displacement."""
+
+    @property
+    def upper_bounds(self) -> Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')]:
+        """The upper bounds on the frame's task space displacement."""
+
+    @property
+    def position_tolerance(self) -> float:
+        """
+        The position residual norm, in meters, below which the constraint is satisfied.
+        """
+
+    @property
+    def orientation_tolerance(self) -> float:
+        """
+        The orientation residual norm, in radians, below which the constraint is satisfied.
+        """
+
+class ConstraintProjectorOptions:
+    """Options struct for constraint projection."""
+
+    def __init__(self, path_step_size: float = 0.1, max_iters: int = 50, correction_step_size: float = 1.0, damping: float = 1e-06, convergence_ratio: float = 0.1) -> None: ...
+
+    @property
+    def path_step_size(self) -> float:
+        """The configuration-space step size taken between projections."""
+
+    @path_step_size.setter
+    def path_step_size(self, arg: float, /) -> None: ...
+
+    @property
+    def max_iters(self) -> int:
+        """The maximum number of projection iterations before giving up."""
+
+    @max_iters.setter
+    def max_iters(self, arg: int, /) -> None: ...
+
+    @property
+    def correction_step_size(self) -> float:
+        """
+        The fraction of each computed correction to apply per projection iteration.
+        """
+
+    @correction_step_size.setter
+    def correction_step_size(self, arg: float, /) -> None: ...
+
+    @property
+    def damping(self) -> float:
+        """Damping value for the Jacobian pseudoinverse."""
+
+    @damping.setter
+    def damping(self, arg: float, /) -> None: ...
+
+    @property
+    def convergence_ratio(self) -> float:
+        """
+        The fraction of each constraint's tolerance the projection converges to, leaving headroom for the interpolation between projected configurations. Must be in (0, 1].
+        """
+
+    @convergence_ratio.setter
+    def convergence_ratio(self, arg: float, /) -> None: ...
+
+class ConstraintProjector:
+    """
+    Projects joint configurations onto the intersection of a set of constraints.
+    """
+
+    def __init__(self, scene: Scene, group_name: str, constraints: Sequence[Constraint], options: ConstraintProjectorOptions = ...) -> None: ...
+
+    def satisfies(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> bool:
+        """Checks whether a configuration satisfies every constraint."""
+
+    def project(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | None:
+        """
+        Projects a configuration onto the constraints, returning None if the projection did not converge.
+        """
+
+    def satisfiesAlongPath(self, q_start: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], q_end: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], max_step_size: float, check_endpoints: bool = True) -> bool:
+        """
+        Checks whether a straight-line configuration-space path stays inside the constraints.
+        """
+
+    def empty(self) -> bool:
+        """Whether the projector holds no constraints, and is therefore a no-op."""
+
 @overload
 def computeFramePath(scene: Scene, q_start: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], q_end: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], frame_name: str, max_step_size: float) -> list[Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')]]:
     """
@@ -704,7 +907,7 @@ def computePathLength(scene: Scene, group_name: str, path: JointPath) -> float:
 class PathShortcuttingOptions:
     """Options struct for path shortcutting."""
 
-    def __init__(self, group_name: str = '', max_step_size: float = 0.05, max_iters: int = 100, seed: int = 0, max_convergence_iters: int = 20, redundant_removal_iters: int = 20) -> None: ...
+    def __init__(self, group_name: str = '', max_step_size: float = 0.05, max_iters: int = 100, seed: int = 0, max_convergence_iters: int = 20, redundant_removal_iters: int = 20, constraint_projection: ConstraintProjectorOptions = ..., constrained_min_detour_ratio: float = 1.1) -> None: ...
 
     @property
     def group_name(self) -> str:
@@ -754,24 +957,41 @@ class PathShortcuttingOptions:
     @redundant_removal_iters.setter
     def redundant_removal_iters(self, arg: int, /) -> None: ...
 
+    @property
+    def constraint_projection(self) -> ConstraintProjectorOptions:
+        """Options for the projection used when shortcutting with constraints."""
+
+    @constraint_projection.setter
+    def constraint_projection(self, arg: ConstraintProjectorOptions, /) -> None: ...
+
+    @property
+    def constrained_min_detour_ratio(self) -> float:
+        """
+        With constraints, the ratio of a section's length to the straight distance between its ends below which no projected shortcut is attempted.
+        """
+
+    @constrained_min_detour_ratio.setter
+    def constrained_min_detour_ratio(self, arg: float, /) -> None: ...
+
 class PathShortcutter:
     """Shortcuts joint paths with random sampling and checking connections."""
 
     def __init__(self, scene: Scene, options: PathShortcuttingOptions) -> None: ...
 
-    def shortcut(self, path: JointPath) -> JointPath:
-        """Attempts to shortcut a specified path."""
+    def shortcut(self, path: JointPath, constraints: Sequence[Constraint] = [], q_reference: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | None = None) -> JointPath:
+        """
+        Attempts to shortcut a specified path, optionally keeping it on a set of constraints. The joints outside the group stay at q_reference, or at the scene's current positions if it is None.
+        """
 
     def getPathLengths(self, path: JointPath) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """
         Computes configuration distances from the start to each pose in a path.
         """
 
-    def getNormalizedPathScaling(self, path: JointPath) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
-        """Computes length-normalized scaling values along a JointPath."""
-
-    def getConfigurationfromNormalizedPathScaling(self, path: JointPath, path_scalings: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], value: float) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], int]:
-        """Gets joint configurations from a path with normalized joint scalings."""
+    def getConfigurationAtPathLength(self, path: JointPath, path_lengths: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], length: float) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')], int]:
+        """
+        Gets the full joint configuration at a given length along a path. The joints outside the group are at the scene's current positions.
+        """
 
 def poseError(a: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')], b: Annotated[NDArray[numpy.float64], dict(shape=(4, 4), order='F')]) -> tuple[float, float]:
     """

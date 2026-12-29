@@ -1,4 +1,6 @@
+#include <nanobind/eigen/dense.h>
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 
@@ -71,8 +73,11 @@ void init_toppra(nanobind::module_& m) {
            "group_name"_a = "")
       .def("generate", unwrap_expected(&PathParameterizerTOPPRA::generate),
            nanobind::call_guard<nanobind::gil_scoped_release>(),
-           "Time-parameterizes a joint-space path using TOPP-RA.", "path"_a,
-           "options"_a = TOPPRAOptions{});
+           "Time-parameterizes a joint-space path using TOPP-RA. Planar joint velocities and "
+           "accelerations are limited and reported in the joint's body frame. The fitted path is "
+           "collision checked (all modes but Hermite) with the joints outside the group at "
+           "q_reference, or at the scene's current positions if it is None.",
+           "path"_a, "options"_a = TOPPRAOptions{}, "q_reference"_a = nanobind::none());
 }
 
 }  // namespace roboplan

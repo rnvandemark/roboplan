@@ -185,6 +185,9 @@ struct CartesianPath {
   /// @brief Constructor.
   /// @param base_frames A list of base (or reference) frame names. An empty frame
   /// name means the world frame.
+  /// @param tip_frames A list of tip (or target) frame names.
+  /// @param tforms The transforms from each base frame to each tip frame, as
+  /// tforms[frame_idx][path_idx].
   CartesianPath(const std::vector<std::string>& base_frames,
                 const std::vector<std::string>& tip_frames,
                 const std::vector<std::vector<Eigen::Matrix4d>>& tforms)
@@ -216,6 +219,10 @@ struct CartesianTrajectory {
   /// @brief Constructor.
   /// @param base_frames A list of base (or reference) frame names. An empty frame
   /// name means the world frame.
+  /// @param tip_frames A list of tip (or target) frame names.
+  /// @param times The list of times.
+  /// @param tforms The transforms from each base frame to each tip frame, as
+  /// tforms[frame_idx][time_idx].
   CartesianTrajectory(const std::vector<std::string>& base_frames,
                       const std::vector<std::string>& tip_frames, const std::vector<double>& times,
                       const std::vector<std::vector<Eigen::Matrix4d>>& tforms)
@@ -239,6 +246,21 @@ struct CartesianTrajectory {
 
   /// @brief Prints basic information about the trajectory.
   friend std::ostream& operator<<(std::ostream& os, const CartesianTrajectory& traj);
+};
+
+/// @brief A specific joint state with a meaningful name, associated with a specific joint group.
+struct NamedJointState {
+  /// @brief The name of this state (e.g. 'home')
+  std::string state_name;
+
+  /// @brief The name of the group this state is scoped by (e.g. "arms_and_torso")
+  std::string group_name;
+
+  /// @brief Joint positions.
+  /// @details In the group's Pinocchio layout, ordered like JointGroupInfo::q_indices (size
+  /// q_indices.size()). Continuous joints are expanded to [cos(theta), sin(theta)], and mimic
+  /// joints are excluded.
+  Eigen::VectorXd positions;
 };
 
 }  // namespace roboplan
